@@ -48,6 +48,24 @@ impl AppPaths {
         self.base_dir.join(format!("state-{safe}.json"))
     }
 
+    /// Path to the latest helper operation result (`%ProgramData%\RamRelease\last-result.json`).
+    pub fn last_result_path(&self) -> PathBuf {
+        self.base_dir.join("last-result.json")
+    }
+
+    /// Path to the user-scoped pending config staging file (`%LOCALAPPDATA%\RamRelease\pending-config.json`).
+    pub fn default_pending_config_path() -> Result<PathBuf> {
+        let local_app_data = std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                AppError::State("環境変数 LOCALAPPDATA が設定されていません。".to_string())
+            })?;
+        Ok(local_app_data
+            .join("RamRelease")
+            .join("pending-config.json"))
+    }
+
     /// Ensures the base and logs directories exist.
     pub fn ensure_dirs(&self) -> Result<()> {
         fs::create_dir_all(&self.base_dir).map_err(|e| {

@@ -1,22 +1,178 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ja">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RAM Release (Phase 0)</title>
-  <style>
-    body {
-      font-family: "Segoe UI", sans-serif;
-      margin: 24px;
-      background: #141820;
-      color: #e8ecf2;
-    }
-    h1 { font-size: 1.25rem; margin-bottom: 8px; }
-    p { color: #9fb0c7; font-size: 0.95rem; }
-  </style>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RAM Release</title>
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <h1>RAM Release</h1>
-  <p>フェーズ0: 最小トレイ常駐テスト。ウィンドウを閉じてもトレイに常駐します。</p>
+  <div class="shell">
+    <nav>
+      <div class="brand">RAM Release</div>
+      <button class="tab active" data-page="home">ホーム</button>
+      <button class="tab" data-page="setting">設定・状態</button>
+      <button class="tab" data-page="logs">ログ</button>
+      <div class="nav-footer">
+        <div id="helper-badge" class="badge warn">タスク未確認</div>
+        <button id="btn-register-helper" class="action secondary small hidden">初回タスク登録</button>
+      </div>
+    </nav>
+
+    <main>
+      <section id="page-home" class="page active">
+        <h1>メモリ状態</h1>
+        <div class="home-dashboard">
+          <div class="memory-card">
+            <div class="memory-ring" id="memory-ring" style="--memory-percent: 0">
+              <div class="memory-core">
+                <div class="memory-label">Memory</div>
+                <div class="memory-percent" id="memory-percent">--%</div>
+                <button class="action apply-main" id="btn-apply">Apply</button>
+              </div>
+            </div>
+
+            <div class="memory-metrics">
+              <div>
+                <span>使用中</span>
+                <strong id="memory-used">-- MB</strong>
+              </div>
+              <div>
+                <span>空き</span>
+                <strong id="memory-free">-- MB</strong>
+              </div>
+              <div>
+                <span>直近解放</span>
+                <strong id="memory-freed">-- MB</strong>
+              </div>
+            </div>
+
+            <div class="home-sub-actions">
+              <button class="action secondary" id="btn-home-dryrun">Dry-run</button>
+              <button class="action warn" id="btn-home-restore">Restore</button>
+            </div>
+
+            <div id="cleanup-detail" class="detail-strip"></div>
+            <div id="home-status" class="status">状態を取得しています...</div>
+            <div id="memory-status" class="status sub-status"></div>
+            <div id="home-warnings" class="warnings-box hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="page-setting" class="page">
+        <h1>設定・サービス状態</h1>
+        <div class="settings-grid">
+          <div class="panel">
+            <h2>最適化オプション</h2>
+
+            <label>
+              <span>プロファイル名</span>
+              <input id="profileName" type="text" maxlength="64" value="default" />
+            </label>
+
+            <label>
+              <span>危険度の高い項目を有効化 (Aggressive)</span>
+              <input id="aggressive" type="checkbox" />
+            </label>
+
+            <label>
+              <span>起動種類</span>
+              <select id="serviceStartupMode">
+                <option value="Manual">Manual</option>
+                <option value="Disabled">Disabled (Aggressive時のみ)</option>
+              </select>
+            </label>
+
+            <h3>任意サービス（個別選択）</h3>
+            <label>
+              <span>印刷スプーラー (Spooler)</span>
+              <input id="includePrintSpooler" type="checkbox" />
+            </label>
+            <label>
+              <span>Windows Time (W32Time)</span>
+              <input id="includeWindowsTime" type="checkbox" />
+            </label>
+            <label>
+              <span>Font Cache (FontCache)</span>
+              <input id="includeFontCache" type="checkbox" />
+            </label>
+            <label>
+              <span>Windows Update (wuauserv)</span>
+              <input id="includeWindowsUpdate" type="checkbox" />
+            </label>
+            <label>
+              <span>Windows イベントコレクタ (Wecsvc)</span>
+              <input id="includeWecsvc" type="checkbox" />
+            </label>
+            <label>
+              <span>診断実行サービス (DiagSvc)</span>
+              <input id="includeDiagSvc" type="checkbox" />
+            </label>
+
+            <h3>テレメトリ・メモリ・起動</h3>
+            <label>
+              <span>テレメトリ抑制（タスク・AllowTelemetry=0）</span>
+              <input id="enableTelemetryTweak" type="checkbox" />
+            </label>
+            <label>
+              <span>Standby List Purge を実行する</span>
+              <input id="purgeStandby" type="checkbox" checked />
+            </label>
+            <label>
+              <span>Windows サインイン時に自動起動</span>
+              <input id="autostart" type="checkbox" />
+            </label>
+
+            <div class="actions">
+              <button class="action" id="btn-status">Status</button>
+              <button class="action secondary" id="btn-dry">Dry-run</button>
+              <button class="action" id="btn-setting-apply">Apply</button>
+              <button class="action warn" id="btn-restore">Restore</button>
+            </div>
+            <div id="settings-status" class="status"></div>
+          </div>
+
+          <div class="panel">
+            <h2>サービス状態 / Dry-run 予定</h2>
+            <div id="summary" class="status">Status を実行してください。</div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Service</th>
+                    <th>現在状態</th>
+                    <th>起動種類</th>
+                    <th>変更予定</th>
+                    <th>依存関係 / 警告</th>
+                  </tr>
+                </thead>
+                <tbody id="serviceRows"></tbody>
+              </table>
+            </div>
+            <div id="settings-warnings" class="warnings-box hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="page-logs" class="page">
+        <h1>コントローラーログ（直近最大 2000 件）</h1>
+        <div class="panel panel-log">
+          <div class="logbar">
+            <button class="action secondary" id="btn-log-refresh">更新</button>
+            <button class="action secondary" id="btn-log-clear">表示クリア</button>
+            <select id="log-filter">
+              <option value="all">すべて</option>
+              <option value="issues">警告・エラーのみ</option>
+            </select>
+            <span id="controller-log-status" class="status"></span>
+          </div>
+          <pre id="controller-log-output"></pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
 </body>
 </html>
