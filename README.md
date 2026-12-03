@@ -58,15 +58,13 @@ Node.js / PowerShell / localhost HTTP サーバーに依存せず、Rust + Tauri
 ### 品質チェックとインストーラー生成
 
 ```powershell
-cd C:\dev\git\Ram_release_system
-
 # フォーマット・Lint・テスト
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
 # NSIS インストーラー (setup.exe) の生成
-cd C:\dev\git\Ram_release_system\crates\app
+cd crates\app
 cargo tauri build
 ```
 
