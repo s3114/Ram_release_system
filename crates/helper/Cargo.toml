@@ -1,6 +1,6 @@
 [package]
 name = "ramrelease-helper"
-version = "0.1.0"
+version = "0.1.5"
 edition = "2021"
 description = "Privileged CLI helper for RAM Release (invoked via Task Scheduler)"
 

@@ -19,13 +19,13 @@ cargo tauri build
 
 - 期待結果:
   - `cargo test --workspace` が全件 PASS。
-  - `target\release\bundle\nsis\RAM Release_0.1.0_x64-setup.exe` が生成されること。
+  - `target\release\bundle\nsis\RAM Release_0.1.5_x64-setup.exe` が生成されること。
 
 ---
 
 ## 2. インストールとセキュリティ・ACL 確認
 
-1. `target\release\bundle\nsis\RAM Release_0.1.0_x64-setup.exe` を実行し、UAC プロンプトを許可してインストールします（SmartScreen 警告が出た場合は「詳細情報 → 実行」）。
+1. `target\release\bundle\nsis\RAM Release_0.1.5_x64-setup.exe` を実行し、UAC プロンプトを許可してインストールします（SmartScreen 警告が出た場合は「詳細情報 → 実行」）。
 2. PowerShell で配置先と ACL・タスク登録を確認します:
    ```powershell
    Test-Path "C:\Program Files\RAM Release\ramrelease-app.exe"

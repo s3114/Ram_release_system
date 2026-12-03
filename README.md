@@ -68,7 +68,7 @@ cd crates\app
 cargo tauri build
 ```
 
-生成されたインストーラーは `target\release\bundle\nsis\RAM Release_0.1.0_x64-setup.exe` に出力されます。
+生成されたインストーラーは `target\release\bundle\nsis\RAM Release_0.1.5_x64-setup.exe` に出力されます。
 
 ### よくあるトラブルと対処
 

@@ -1,6 +1,6 @@
 [package]
 name = "ramrelease-core"
-version = "0.1.0"
+version = "0.1.5"
 edition = "2021"
 description = "Core logic for RAM Release (config, state, logging, service selection, Windows integration)"
 
