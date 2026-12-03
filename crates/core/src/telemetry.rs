@@ -6,6 +6,17 @@ use crate::state::{SavedRegistryValue, SavedTaskState};
 pub const TELEMETRY_TASKS: &[&str] = &[
     r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser",
     r"\Microsoft\Windows\Customer Experience Improvement Program\Consolidator",
+    r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser Exp",
+];
+
+/// Logical telemetry targets grouped by OS-version variants.
+/// On Windows 11 24H2+, Microsoft Compatibility Appraiser was renamed to `... Exp`.
+pub const TELEMETRY_TASK_GROUPS: &[&[&str]] = &[
+    &[
+        r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser",
+        r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser Exp",
+    ],
+    &[r"\Microsoft\Windows\Customer Experience Improvement Program\Consolidator"],
 ];
 
 /// Registry key path and value name for Windows telemetry policy.

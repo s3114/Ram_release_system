@@ -12,7 +12,7 @@ Node.js / PowerShell / localhost HTTP サーバーに依存せず、Rust + Tauri
   - 保護対象（変更禁止）: `RpcSs`, `DcomLaunch`, `BFE`, `Dhcp`, `WinDefend`, `LanmanWorkstation`, `NlaSvc`, `LSM`, `EventLog`
   - 1 回の `Apply` で変更するサービスは最大 15 件に制限し、`Disabled` は `Aggressive` 有効時のみ選択できます。
 - **テレメトリ抑制（任意・既定オフ）**:
-  - 許可リスト済みの 2 タスク（`\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser`、`\Microsoft\Windows\Customer Experience Improvement Program\Consolidator`）と `HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection\AllowTelemetry=0` を COM (`ITaskService`) / Win32 Registry API で適用し、`Restore` で元の状態・不在状態まで復元します。
+  - 許可リスト済みのタスク（`\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser` または Windows 11 24H2 以降の `... Exp`、`\Microsoft\Windows\Customer Experience Improvement Program\Consolidator`）と `HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection\AllowTelemetry=0` を COM (`ITaskService`) / Win32 Registry API で適用し、`Restore` で元の状態・不在状態まで復元します。
 - **メモリ解放**:
   - Working Set trim (`EnumProcesses` + `EmptyWorkingSet`)
   - Standby List purge（`AdjustTokenPrivileges` で `SeProfileSingleProcessPrivilege` を有効化した上で `NtSetSystemInformation(80, 4)` を実行し、`NTSTATUS` を記録）

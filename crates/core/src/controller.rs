@@ -17,7 +17,7 @@ use crate::service::{
     ServiceRuntimeStatus, ServiceSnapshot,
 };
 use crate::state::{SavedServiceState, SavedStartType, StateStore};
-use crate::telemetry::{TelemetryManager, TELEMETRY_TASKS};
+use crate::telemetry::{TelemetryManager, TELEMETRY_TASK_GROUPS};
 
 /// Controller operation mode.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -221,21 +221,37 @@ pub fn run_apply_with_policy(
     state.merge_services(new_service_states);
 
     let mut existing_tasks = Vec::new();
+    let mut missing_telemetry_targets = Vec::new();
     if normalized.enable_telemetry_tweak {
-        for &task_path in TELEMETRY_TASKS {
-            match telemetry_mgr.query_task(task_path) {
-                Ok(task_state) => existing_tasks.push(task_state),
-                Err(err) => {
-                    let msg = format!(
-                        "テレメトリタスク照会失敗 ({task_path}): {}",
-                        err.user_message()
-                    );
-                    warnings.push(msg.clone());
-                    let _ = logger.write(
-                        LogLevel::Warn,
-                        "telemetry task query failed",
-                        json!({ "taskPath": task_path, "error": msg }),
-                    );
+        for &group in TELEMETRY_TASK_GROUPS {
+            let mut found_in_group = false;
+            let mut had_query_error = false;
+            for &task_path in group {
+                match telemetry_mgr.query_task(task_path) {
+                    Ok(task_state) => {
+                        if task_state.existed {
+                            found_in_group = true;
+                            existing_tasks.push(task_state);
+                        }
+                    }
+                    Err(err) => {
+                        had_query_error = true;
+                        let msg = format!(
+                            "テレメトリタスク照会失敗 ({task_path}): {}",
+                            err.user_message()
+                        );
+                        warnings.push(msg.clone());
+                        let _ = logger.write(
+                            LogLevel::Warn,
+                            "telemetry task query failed",
+                            json!({ "taskPath": task_path, "error": msg }),
+                        );
+                    }
+                }
+            }
+            if !found_in_group && !had_query_error {
+                if let Some(&primary_path) = group.first() {
+                    missing_telemetry_targets.push(primary_path.to_string());
                 }
             }
         }
@@ -338,12 +354,17 @@ pub fn run_apply_with_policy(
 
     // 3. Apply optional telemetry tweaks.
     if normalized.enable_telemetry_tweak {
+        for missing_path in &missing_telemetry_targets {
+            let msg = format!("テレメトリタスクが見つかりません: {missing_path}");
+            warnings.push(msg.clone());
+            let _ = logger.write(
+                LogLevel::Warn,
+                "telemetry task not found",
+                json!({ "taskPath": missing_path }),
+            );
+        }
         for task in &existing_tasks {
             if !task.existed {
-                warnings.push(format!(
-                    "テレメトリタスクが見つかりません: {}",
-                    task.task_path
-                ));
                 continue;
             }
             match telemetry_mgr.set_task_enabled(&task.task_path, false) {

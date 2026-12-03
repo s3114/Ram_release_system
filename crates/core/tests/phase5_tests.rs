@@ -179,3 +179,25 @@ fn win32_task_scheduler_readonly_query_and_validation_work() {
         Err(AppError::Validation(_))
     ));
 }
+
+#[test]
+#[ignore = "requires installed \\RamRelease\\Helper scheduled task"]
+fn live_helper_status_wait_completes_without_timeout() {
+    let client = Win32HelperTaskClient;
+    assert!(
+        client.is_registered().expect("query task"),
+        "\\RamRelease\\Helper must be installed before running this ignored test"
+    );
+
+    let start = std::time::Instant::now();
+    let exit_code = client
+        .run_helper_and_wait(HelperCommand::Status, std::time::Duration::from_secs(5))
+        .expect("Helper status should finish without timing out");
+    let elapsed = start.elapsed();
+
+    assert_eq!(exit_code, 0);
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "expected helper status wait under 5s, got {elapsed:?}"
+    );
+}

@@ -249,38 +249,32 @@ impl HelperTaskClient for Win32HelperTaskClient {
 
             let deadline = Instant::now() + timeout;
             loop {
-                let state = unsafe { running.State() };
-                match state {
-                    Ok(s) if s == TASK_STATE_RUNNING => {
-                        if Instant::now() >= deadline {
-                            return Err(AppError::TaskScheduler {
-                                operation: format!("WaitForHelperTask({})", command.as_str()),
-                                hresult: -2147023436, // ERROR_TIMEOUT HRESULT
-                                message: "特権ヘルパータスクの実行がタイムアウトしました。"
-                                    .to_string(),
-                            });
-                        }
-                        std::thread::sleep(Duration::from_millis(150));
-                    }
-                    Ok(_) => break,
+                // SAFETY: `running` is an active `IRunningTask` from `RunEx`. `Refresh()` is
+                // required because `IRunningTask::State()` returns a cached snapshot otherwise.
+                let running_state =
+                    unsafe { running.Refresh() }.and_then(|()| unsafe { running.State() });
+                let still_running = match running_state {
+                    Ok(s) => s == TASK_STATE_RUNNING,
                     Err(_) => {
-                        // Once finished, the `IRunningTask` instance may no longer be active; fall back to `IRegisteredTask::State`.
+                        // Once finished, `IRunningTask::Refresh()` typically fails (`0x8004130B`);
+                        // query live task state directly via `IRegisteredTask::State()`.
                         let reg_state = unsafe { task.State() }
                             .map_err(|err| task_err("IRegisteredTask::State", err))?;
-                        if reg_state != TASK_STATE_RUNNING {
-                            break;
-                        }
-                        if Instant::now() >= deadline {
-                            return Err(AppError::TaskScheduler {
-                                operation: format!("WaitForHelperTask({})", command.as_str()),
-                                hresult: -2147023436,
-                                message: "特権ヘルパータスクの実行がタイムアウトしました。"
-                                    .to_string(),
-                            });
-                        }
-                        std::thread::sleep(Duration::from_millis(150));
+                        reg_state == TASK_STATE_RUNNING
                     }
+                };
+
+                if !still_running {
+                    break;
                 }
+                if Instant::now() >= deadline {
+                    return Err(AppError::TaskScheduler {
+                        operation: format!("WaitForHelperTask({})", command.as_str()),
+                        hresult: -2147023436, // ERROR_TIMEOUT HRESULT
+                        message: "特権ヘルパータスクの実行がタイムアウトしました。".to_string(),
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(50));
             }
 
             let last_result = unsafe { task.LastTaskResult() }

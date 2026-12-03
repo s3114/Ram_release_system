@@ -10,11 +10,10 @@
 リポジトリ直下で新しい PowerShell を開き、以下がすべて成功することを確認します。
 
 ```powershell
-cd C:\dev\git\Ram_release_system
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cd C:\dev\git\Ram_release_system\crates\app
+cd crates\app
 cargo tauri build
 ```
 
@@ -81,7 +80,7 @@ cargo tauri build
 
 ```powershell
 Get-Service SysMain,WSearch,DiagTrack,WerSvc | Select-Object Name,Status,StartType
-Get-ScheduledTask -TaskPath "\Microsoft\Windows\Application Experience\" -TaskName "Microsoft Compatibility Appraiser" | Select-Object TaskName,State
+Get-ScheduledTask -TaskPath "\Microsoft\Windows\Application Experience\" -TaskName "Microsoft Compatibility Appraiser*" | Select-Object TaskName,State
 Get-ScheduledTask -TaskPath "\Microsoft\Windows\Customer Experience Improvement Program\" -TaskName "Consolidator" | Select-Object TaskName,State
 Get-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" -Name AllowTelemetry -ErrorAction SilentlyContinue
 ```

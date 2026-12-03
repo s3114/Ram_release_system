@@ -53,6 +53,7 @@ pub use task_scheduler::{
 pub use telemetry::{
     ensure_allowed_telemetry_task, make_saved_registry_value, split_task_path, TelemetryManager,
     TELEMETRY_REG_KEY_DISPLAY, TELEMETRY_REG_SUBKEY, TELEMETRY_REG_VALUE_NAME, TELEMETRY_TASKS,
+    TELEMETRY_TASK_GROUPS,
 };
 pub use win32_service::Win32ServiceManager;
 pub use win32_telemetry::Win32TelemetryManager;

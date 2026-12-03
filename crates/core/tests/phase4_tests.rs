@@ -271,12 +271,86 @@ impl PrivilegeProbe for MockPrivilegeProbe {
 #[test]
 fn telemetry_task_allowlist_and_path_split_work() {
     assert!(ensure_allowed_telemetry_task(TELEMETRY_TASKS[0]).is_ok());
+    assert!(ensure_allowed_telemetry_task(TELEMETRY_TASKS[2]).is_ok());
     assert!(ensure_allowed_telemetry_task(r"\Microsoft\Windows\Other\Task").is_err());
 
     let (folder, name) = split_task_path(TELEMETRY_TASKS[0]).expect("split valid task path");
     assert_eq!(folder, r"\Microsoft\Windows\Application Experience");
     assert_eq!(name, "Microsoft Compatibility Appraiser");
     assert!(split_task_path("NoSlash").is_err());
+}
+
+#[test]
+fn telemetry_handles_win11_24h2_exp_variant_and_warns_only_when_all_variants_missing() {
+    let tmp = TempDir::new("telemetry_variants");
+    let paths = AppPaths::new(&tmp.path);
+    let logger = Logger::new(paths.logs_dir());
+    let config = Config {
+        enable_telemetry_tweak: true,
+        purge_standby: false,
+        ..Config::default()
+    };
+
+    // Case 1: Only the Windows 11 24H2 `... Exp` task + Consolidator exist -> no missing warning
+    let svc_mgr = StatefulMockServices::new();
+    let tel_24h2 = StatefulMockTelemetry::new(None);
+    {
+        let mut map = tel_24h2.tasks.borrow_mut();
+        map.remove(TELEMETRY_TASKS[0]);
+        map.insert(TELEMETRY_TASKS[2].to_string(), true);
+    }
+
+    let apply_res = run_apply_with_policy(
+        &config,
+        &paths,
+        SettlePolicy::immediate(),
+        &svc_mgr,
+        &tel_24h2,
+        &MockMemoryReader,
+        &MockMemoryCleaner,
+        &MockPrivilegeProbe(true),
+        &logger,
+    )
+    .expect("24h2 apply");
+    assert!(apply_res.ok);
+    assert!(
+        apply_res.warnings.is_empty(),
+        "unexpected warnings: {:?}",
+        apply_res.warnings
+    );
+    assert!(!tel_24h2.tasks.borrow()[TELEMETRY_TASKS[2]]);
+
+    let restore_res = run_restore(
+        &config,
+        &paths,
+        &svc_mgr,
+        &tel_24h2,
+        &MockMemoryReader,
+        &MockPrivilegeProbe(true),
+        &logger,
+    )
+    .expect("24h2 restore");
+    assert!(restore_res.ok);
+    assert!(tel_24h2.tasks.borrow()[TELEMETRY_TASKS[2]]);
+
+    // Case 2: Neither variant exists -> emits a missing-task warning cleanly
+    let tel_missing = StatefulMockTelemetry::new(None);
+    tel_missing.tasks.borrow_mut().remove(TELEMETRY_TASKS[0]);
+    let missing_res = run_apply_with_policy(
+        &config,
+        &paths,
+        SettlePolicy::immediate(),
+        &svc_mgr,
+        &tel_missing,
+        &MockMemoryReader,
+        &MockMemoryCleaner,
+        &MockPrivilegeProbe(true),
+        &logger,
+    )
+    .expect("missing apply");
+    assert!(missing_res.ok);
+    assert_eq!(missing_res.warnings.len(), 1);
+    assert!(missing_res.warnings[0].contains("テレメトリタスクが見つかりません"));
 }
 
 #[test]
