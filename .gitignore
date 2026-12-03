@@ -1,0 +1,6 @@
+legacy
+.agents
+RUST_REWRITE_SPEC.md
+AGENTS.md
+target/
+

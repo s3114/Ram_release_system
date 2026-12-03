@@ -1,0 +1,11 @@
+[package]
+name = "ramrelease-app"
+version = "0.1.0"
+edition = "2021"
+description = "RAM Release desktop tray application"
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
