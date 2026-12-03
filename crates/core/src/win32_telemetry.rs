@@ -75,86 +75,96 @@ impl Drop for RegKeyGuard {
     }
 }
 
+fn with_com_apartment<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    let com = ComApartmentGuard::init()?;
+    let result = f();
+    drop(com);
+    result
+}
+
 impl TelemetryManager for Win32TelemetryManager {
     fn query_task(&self, task_path: &str) -> Result<SavedTaskState> {
         ensure_allowed_telemetry_task(task_path)?;
-        let _com = ComApartmentGuard::init()?;
-        let service = connect_task_service()?;
-        let (folder_path, task_name) = split_task_path(task_path)?;
+        with_com_apartment(|| {
+            let service = connect_task_service()?;
+            let (folder_path, task_name) = split_task_path(task_path)?;
 
-        let folder = match get_folder(&service, folder_path) {
-            Ok(f) => f,
-            Err(AppError::TaskScheduler { hresult, .. }) if is_not_found_hresult(hresult) => {
-                return Ok(SavedTaskState {
-                    task_path: task_path.to_string(),
-                    was_enabled: false,
-                    existed: false,
-                    timestamp: now_rfc3339(),
-                });
-            }
-            Err(err) => return Err(err),
-        };
+            let folder = match get_folder(&service, folder_path) {
+                Ok(f) => f,
+                Err(AppError::TaskScheduler { hresult, .. }) if is_not_found_hresult(hresult) => {
+                    return Ok(SavedTaskState {
+                        task_path: task_path.to_string(),
+                        was_enabled: false,
+                        existed: false,
+                        timestamp: now_rfc3339(),
+                    });
+                }
+                Err(err) => return Err(err),
+            };
 
-        let task = match get_task(&folder, task_name) {
-            Ok(t) => t,
-            Err(AppError::TaskScheduler { hresult, .. }) if is_not_found_hresult(hresult) => {
-                return Ok(SavedTaskState {
-                    task_path: task_path.to_string(),
-                    was_enabled: false,
-                    existed: false,
-                    timestamp: now_rfc3339(),
-                });
-            }
-            Err(err) => return Err(err),
-        };
+            let task = match get_task(&folder, task_name) {
+                Ok(t) => t,
+                Err(AppError::TaskScheduler { hresult, .. }) if is_not_found_hresult(hresult) => {
+                    return Ok(SavedTaskState {
+                        task_path: task_path.to_string(),
+                        was_enabled: false,
+                        existed: false,
+                        timestamp: now_rfc3339(),
+                    });
+                }
+                Err(err) => return Err(err),
+            };
 
-        // SAFETY: `task` is a valid `IRegisteredTask` COM pointer.
-        let enabled = unsafe { task.Enabled() }
-            .map_err(|err| task_err(&format!("IRegisteredTask::Enabled({task_path})"), err))?;
+            // SAFETY: `task` is a valid `IRegisteredTask` COM pointer.
+            let enabled = unsafe { task.Enabled() }
+                .map_err(|err| task_err(&format!("IRegisteredTask::Enabled({task_path})"), err))?;
 
-        Ok(SavedTaskState {
-            task_path: task_path.to_string(),
-            was_enabled: enabled.as_bool(),
-            existed: true,
-            timestamp: now_rfc3339(),
+            Ok(SavedTaskState {
+                task_path: task_path.to_string(),
+                was_enabled: enabled.as_bool(),
+                existed: true,
+                timestamp: now_rfc3339(),
+            })
         })
     }
 
     fn set_task_enabled(&self, task_path: &str, enabled: bool) -> Result<()> {
         ensure_allowed_telemetry_task(task_path)?;
-        let _com = ComApartmentGuard::init()?;
-        let service = connect_task_service()?;
-        let (folder_path, task_name) = split_task_path(task_path)?;
+        with_com_apartment(|| {
+            let service = connect_task_service()?;
+            let (folder_path, task_name) = split_task_path(task_path)?;
 
-        let folder = get_folder(&service, folder_path)?;
-        let task = get_task(&folder, task_name)?;
+            let folder = get_folder(&service, folder_path)?;
+            let task = get_task(&folder, task_name)?;
 
-        let desired = VARIANT_BOOL::from(enabled);
-        // SAFETY: `task` is a valid `IRegisteredTask` COM pointer.
-        unsafe { task.SetEnabled(desired) }
-            .map_err(|err| task_err(&format!("IRegisteredTask::SetEnabled({task_path})"), err))?;
+            let desired = VARIANT_BOOL::from(enabled);
+            // SAFETY: `task` is a valid `IRegisteredTask` COM pointer.
+            unsafe { task.SetEnabled(desired) }.map_err(|err| {
+                task_err(&format!("IRegisteredTask::SetEnabled({task_path})"), err)
+            })?;
 
-        // Verify post-condition directly via COM as required by §2 #4.
-        // SAFETY: `task` is a valid `IRegisteredTask` COM pointer.
-        let actual = unsafe { task.Enabled() }.map_err(|err| {
-            task_err(
-                &format!("IRegisteredTask::Enabled(verify, {task_path})"),
-                err,
-            )
-        })?;
+            // Verify post-condition directly via COM as required by §2 #4.
+            // SAFETY: `task` is a valid `IRegisteredTask` COM pointer.
+            let actual = unsafe { task.Enabled() }.map_err(|err| {
+                task_err(
+                    &format!("IRegisteredTask::Enabled(verify, {task_path})"),
+                    err,
+                )
+            })?;
 
-        if actual.as_bool() != enabled {
-            return Err(AppError::TaskScheduler {
-                operation: format!("VerifyTaskEnabled({task_path})"),
-                hresult: -1,
-                message: format!(
-                    "タスク {task_path} の有効状態を {enabled} へ変更しましたが検証で {} でした。",
-                    actual.as_bool()
-                ),
-            });
-        }
+            if actual.as_bool() != enabled {
+                return Err(AppError::TaskScheduler {
+                    operation: format!("VerifyTaskEnabled({task_path})"),
+                    hresult: -1,
+                    message: format!(
+                        "タスク {task_path} の有効状態を {enabled} へ変更しましたが検証で {} でした。",
+                        actual.as_bool()
+                    ),
+                });
+            }
 
-        Ok(())
+            Ok(())
+        })
     }
 
     fn query_allow_telemetry(&self) -> Result<SavedRegistryValue> {

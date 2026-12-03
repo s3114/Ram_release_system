@@ -162,9 +162,13 @@ fn acl_and_secure_helper_location_checks_work() {
 #[test]
 fn win32_task_scheduler_readonly_query_and_validation_work() {
     let client = Win32HelperTaskClient;
-    let _registered = client
+    let first = client
         .is_registered()
         .expect("Task Scheduler COM query works");
+    let second = client
+        .is_registered()
+        .expect("Repeated Task Scheduler COM query works");
+    assert_eq!(first, second);
 
     // Registration command must never be run via RunEx
     assert!(matches!(

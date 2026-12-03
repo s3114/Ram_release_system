@@ -101,17 +101,29 @@ impl Drop for BstrVariant {
     }
 }
 
+fn with_com_apartment<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    let com = ComGuard::init()?;
+    let result = f();
+    drop(com);
+    result
+}
+
 impl HelperTaskClient for Win32HelperTaskClient {
     fn is_registered(&self) -> Result<bool> {
-        let _com = ComGuard::init()?;
-        let service = connect_task_service()?;
-        match get_registered_task(&service) {
-            Ok(_) => Ok(true),
-            Err(AppError::TaskScheduler { hresult, .. }) if is_not_found_hresult(hresult) => {
-                Ok(false)
+        with_com_apartment(|| {
+            let service = connect_task_service()?;
+            let res = get_registered_task(&service);
+            match res {
+                Ok(task) => {
+                    drop(task);
+                    Ok(true)
+                }
+                Err(AppError::TaskScheduler { hresult, .. }) if is_not_found_hresult(hresult) => {
+                    Ok(false)
+                }
+                Err(err) => Err(err),
             }
-            Err(err) => Err(err),
-        }
+        })
     }
 
     fn register_helper_task(&self, helper_exe_path: &Path) -> Result<()> {
@@ -122,93 +134,95 @@ impl HelperTaskClient for Win32HelperTaskClient {
             )));
         }
 
-        let _com = ComGuard::init()?;
-        let service = connect_task_service()?;
+        with_com_apartment(|| {
+            let service = connect_task_service()?;
 
-        let root = get_folder(&service, r"\")?;
-        let folder = match get_folder(&service, HELPER_TASK_FOLDER) {
-            Ok(existing) => existing,
-            Err(AppError::TaskScheduler { hresult, .. }) if is_not_found_hresult(hresult) => {
-                let empty = VARIANT::default();
-                let folder_bstr = BSTR::from("RamRelease");
-                // SAFETY: `root` is the root `ITaskFolder` and creates `\RamRelease` subfolder.
-                unsafe { root.CreateFolder(&folder_bstr, &empty) }
-                    .map_err(|err| task_err("ITaskFolder::CreateFolder(RamRelease)", err))?
+            let root = get_folder(&service, r"\")?;
+            let folder = match get_folder(&service, HELPER_TASK_FOLDER) {
+                Ok(existing) => existing,
+                Err(AppError::TaskScheduler { hresult, .. }) if is_not_found_hresult(hresult) => {
+                    let empty = VARIANT::default();
+                    let folder_bstr = BSTR::from("RamRelease");
+                    // SAFETY: `root` is the root `ITaskFolder` and creates `\RamRelease` subfolder.
+                    unsafe { root.CreateFolder(&folder_bstr, &empty) }
+                        .map_err(|err| task_err("ITaskFolder::CreateFolder(RamRelease)", err))?
+                }
+                Err(err) => return Err(err),
+            };
+
+            // SAFETY: Creates a blank `ITaskDefinition` with no triggers (on-demand only).
+            let definition = unsafe { service.NewTask(0) }
+                .map_err(|err| task_err("ITaskService::NewTask", err))?;
+
+            let principal = unsafe { definition.Principal() }
+                .map_err(|err| task_err("ITaskDefinition::Principal", err))?;
+            unsafe { principal.SetLogonType(TASK_LOGON_INTERACTIVE_TOKEN) }
+                .map_err(|err| task_err("IPrincipal::SetLogonType", err))?;
+            unsafe { principal.SetRunLevel(TASK_RUNLEVEL_HIGHEST) }
+                .map_err(|err| task_err("IPrincipal::SetRunLevel", err))?;
+
+            let settings = unsafe { definition.Settings() }
+                .map_err(|err| task_err("ITaskDefinition::Settings", err))?;
+            unsafe { settings.SetAllowDemandStart(VARIANT_BOOL::from(true)) }
+                .map_err(|err| task_err("ITaskSettings::SetAllowDemandStart", err))?;
+            unsafe { settings.SetDisallowStartIfOnBatteries(VARIANT_BOOL::from(false)) }
+                .map_err(|err| task_err("ITaskSettings::SetDisallowStartIfOnBatteries", err))?;
+            unsafe { settings.SetStopIfGoingOnBatteries(VARIANT_BOOL::from(false)) }
+                .map_err(|err| task_err("ITaskSettings::SetStopIfGoingOnBatteries", err))?;
+            unsafe { settings.SetExecutionTimeLimit(&BSTR::from("PT10M")) }
+                .map_err(|err| task_err("ITaskSettings::SetExecutionTimeLimit", err))?;
+
+            let actions = unsafe { definition.Actions() }
+                .map_err(|err| task_err("ITaskDefinition::Actions", err))?;
+            let action = unsafe { actions.Create(TASK_ACTION_EXEC) }
+                .map_err(|err| task_err("IActionCollection::Create", err))?;
+            let exec_action: IExecAction = action
+                .cast()
+                .map_err(|err| task_err("IAction::cast<IExecAction>", err))?;
+
+            let exe_str = helper_exe_path.to_string_lossy();
+            unsafe { exec_action.SetPath(&BSTR::from(exe_str.as_ref())) }
+                .map_err(|err| task_err("IExecAction::SetPath", err))?;
+            unsafe { exec_action.SetArguments(&BSTR::from("$(Arg0)")) }
+                .map_err(|err| task_err("IExecAction::SetArguments", err))?;
+
+            let empty = VARIANT::default();
+            // SAFETY: Registers `\RamRelease\Helper` with `TASK_CREATE_OR_UPDATE` and highest privileges.
+            unsafe {
+                folder.RegisterTaskDefinition(
+                    &BSTR::from(HELPER_TASK_NAME),
+                    &definition,
+                    TASK_CREATE_OR_UPDATE.0,
+                    &empty,
+                    &empty,
+                    TASK_LOGON_INTERACTIVE_TOKEN,
+                    &empty,
+                )
             }
-            Err(err) => return Err(err),
-        };
+            .map_err(|err| task_err("ITaskFolder::RegisterTaskDefinition(Helper)", err))?;
 
-        // SAFETY: Creates a blank `ITaskDefinition` with no triggers (on-demand only).
-        let definition =
-            unsafe { service.NewTask(0) }.map_err(|err| task_err("ITaskService::NewTask", err))?;
-
-        let principal = unsafe { definition.Principal() }
-            .map_err(|err| task_err("ITaskDefinition::Principal", err))?;
-        unsafe { principal.SetLogonType(TASK_LOGON_INTERACTIVE_TOKEN) }
-            .map_err(|err| task_err("IPrincipal::SetLogonType", err))?;
-        unsafe { principal.SetRunLevel(TASK_RUNLEVEL_HIGHEST) }
-            .map_err(|err| task_err("IPrincipal::SetRunLevel", err))?;
-
-        let settings = unsafe { definition.Settings() }
-            .map_err(|err| task_err("ITaskDefinition::Settings", err))?;
-        unsafe { settings.SetAllowDemandStart(VARIANT_BOOL::from(true)) }
-            .map_err(|err| task_err("ITaskSettings::SetAllowDemandStart", err))?;
-        unsafe { settings.SetDisallowStartIfOnBatteries(VARIANT_BOOL::from(false)) }
-            .map_err(|err| task_err("ITaskSettings::SetDisallowStartIfOnBatteries", err))?;
-        unsafe { settings.SetStopIfGoingOnBatteries(VARIANT_BOOL::from(false)) }
-            .map_err(|err| task_err("ITaskSettings::SetStopIfGoingOnBatteries", err))?;
-        unsafe { settings.SetExecutionTimeLimit(&BSTR::from("PT10M")) }
-            .map_err(|err| task_err("ITaskSettings::SetExecutionTimeLimit", err))?;
-
-        let actions = unsafe { definition.Actions() }
-            .map_err(|err| task_err("ITaskDefinition::Actions", err))?;
-        let action = unsafe { actions.Create(TASK_ACTION_EXEC) }
-            .map_err(|err| task_err("IActionCollection::Create", err))?;
-        let exec_action: IExecAction = action
-            .cast()
-            .map_err(|err| task_err("IAction::cast<IExecAction>", err))?;
-
-        let exe_str = helper_exe_path.to_string_lossy();
-        unsafe { exec_action.SetPath(&BSTR::from(exe_str.as_ref())) }
-            .map_err(|err| task_err("IExecAction::SetPath", err))?;
-        unsafe { exec_action.SetArguments(&BSTR::from("$(Arg0)")) }
-            .map_err(|err| task_err("IExecAction::SetArguments", err))?;
-
-        let empty = VARIANT::default();
-        // SAFETY: Registers `\RamRelease\Helper` with `TASK_CREATE_OR_UPDATE` and highest privileges.
-        unsafe {
-            folder.RegisterTaskDefinition(
-                &BSTR::from(HELPER_TASK_NAME),
-                &definition,
-                TASK_CREATE_OR_UPDATE.0,
-                &empty,
-                &empty,
-                TASK_LOGON_INTERACTIVE_TOKEN,
-                &empty,
-            )
-        }
-        .map_err(|err| task_err("ITaskFolder::RegisterTaskDefinition(Helper)", err))?;
-
-        Ok(())
+            Ok(())
+        })
     }
 
     fn unregister_helper_task(&self) -> Result<()> {
-        let _com = ComGuard::init()?;
-        let service = connect_task_service()?;
+        with_com_apartment(|| {
+            let service = connect_task_service()?;
 
-        if let Ok(folder) = get_folder(&service, HELPER_TASK_FOLDER) {
-            match unsafe { folder.DeleteTask(&BSTR::from(HELPER_TASK_NAME), 0) } {
-                Ok(()) => {}
-                Err(err) if is_not_found_hresult(err.code().0) => {}
-                Err(err) => return Err(task_err("ITaskFolder::DeleteTask(Helper)", err)),
+            if let Ok(folder) = get_folder(&service, HELPER_TASK_FOLDER) {
+                match unsafe { folder.DeleteTask(&BSTR::from(HELPER_TASK_NAME), 0) } {
+                    Ok(()) => {}
+                    Err(err) if is_not_found_hresult(err.code().0) => {}
+                    Err(err) => return Err(task_err("ITaskFolder::DeleteTask(Helper)", err)),
+                }
             }
-        }
 
-        if let Ok(root) = get_folder(&service, r"\") {
-            let _ = unsafe { root.DeleteFolder(&BSTR::from("RamRelease"), 0) };
-        }
+            if let Ok(root) = get_folder(&service, r"\") {
+                let _ = unsafe { root.DeleteFolder(&BSTR::from("RamRelease"), 0) };
+            }
 
-        Ok(())
+            Ok(())
+        })
     }
 
     fn run_helper_and_wait(&self, command: HelperCommand, timeout: Duration) -> Result<i32> {
@@ -219,56 +233,60 @@ impl HelperTaskClient for Win32HelperTaskClient {
             )));
         }
 
-        let _com = ComGuard::init()?;
-        let service = connect_task_service()?;
-        let task = get_registered_task(&service)?;
-        let arg_variant = BstrVariant::new(command.as_str());
+        with_com_apartment(|| {
+            let service = connect_task_service()?;
+            let task = get_registered_task(&service)?;
+            let arg_variant = BstrVariant::new(command.as_str());
 
-        // SAFETY: Passes only fixed allowlisted `HelperCommand` string via `RunEx` (`$(Arg0)`).
-        let running = unsafe { task.RunEx(&arg_variant.0, 0, 0, &BSTR::new()) }.map_err(|err| {
-            task_err(
-                &format!("IRegisteredTask::RunEx({})", command.as_str()),
-                err,
-            )
-        })?;
+            // SAFETY: Passes only fixed allowlisted `HelperCommand` string via `RunEx` (`$(Arg0)`).
+            let running =
+                unsafe { task.RunEx(&arg_variant.0, 0, 0, &BSTR::new()) }.map_err(|err| {
+                    task_err(
+                        &format!("IRegisteredTask::RunEx({})", command.as_str()),
+                        err,
+                    )
+                })?;
 
-        let deadline = Instant::now() + timeout;
-        loop {
-            let state = unsafe { running.State() };
-            match state {
-                Ok(s) if s == TASK_STATE_RUNNING => {
-                    if Instant::now() >= deadline {
-                        return Err(AppError::TaskScheduler {
-                            operation: format!("WaitForHelperTask({})", command.as_str()),
-                            hresult: -2147023436, // ERROR_TIMEOUT HRESULT
-                            message: "特権ヘルパータスクの実行がタイムアウトしました。".to_string(),
-                        });
+            let deadline = Instant::now() + timeout;
+            loop {
+                let state = unsafe { running.State() };
+                match state {
+                    Ok(s) if s == TASK_STATE_RUNNING => {
+                        if Instant::now() >= deadline {
+                            return Err(AppError::TaskScheduler {
+                                operation: format!("WaitForHelperTask({})", command.as_str()),
+                                hresult: -2147023436, // ERROR_TIMEOUT HRESULT
+                                message: "特権ヘルパータスクの実行がタイムアウトしました。"
+                                    .to_string(),
+                            });
+                        }
+                        std::thread::sleep(Duration::from_millis(150));
                     }
-                    std::thread::sleep(Duration::from_millis(150));
-                }
-                Ok(_) => break,
-                Err(_) => {
-                    // Once finished, the `IRunningTask` instance may no longer be active; fall back to `IRegisteredTask::State`.
-                    let reg_state = unsafe { task.State() }
-                        .map_err(|err| task_err("IRegisteredTask::State", err))?;
-                    if reg_state != TASK_STATE_RUNNING {
-                        break;
+                    Ok(_) => break,
+                    Err(_) => {
+                        // Once finished, the `IRunningTask` instance may no longer be active; fall back to `IRegisteredTask::State`.
+                        let reg_state = unsafe { task.State() }
+                            .map_err(|err| task_err("IRegisteredTask::State", err))?;
+                        if reg_state != TASK_STATE_RUNNING {
+                            break;
+                        }
+                        if Instant::now() >= deadline {
+                            return Err(AppError::TaskScheduler {
+                                operation: format!("WaitForHelperTask({})", command.as_str()),
+                                hresult: -2147023436,
+                                message: "特権ヘルパータスクの実行がタイムアウトしました。"
+                                    .to_string(),
+                            });
+                        }
+                        std::thread::sleep(Duration::from_millis(150));
                     }
-                    if Instant::now() >= deadline {
-                        return Err(AppError::TaskScheduler {
-                            operation: format!("WaitForHelperTask({})", command.as_str()),
-                            hresult: -2147023436,
-                            message: "特権ヘルパータスクの実行がタイムアウトしました。".to_string(),
-                        });
-                    }
-                    std::thread::sleep(Duration::from_millis(150));
                 }
             }
-        }
 
-        let last_result = unsafe { task.LastTaskResult() }
-            .map_err(|err| task_err("IRegisteredTask::LastTaskResult", err))?;
-        Ok(last_result)
+            let last_result = unsafe { task.LastTaskResult() }
+                .map_err(|err| task_err("IRegisteredTask::LastTaskResult", err))?;
+            Ok(last_result)
+        })
     }
 }
 
